@@ -689,17 +689,22 @@ async function loadVoices() {
     const [voices, models] = await Promise.all([listVoices(settings.elevenKey), listModels(settings.elevenKey).catch(() => null)]);
     const patch = { voices };
     if (models?.length) patch.ttsModels = models;
-    if (!settings.voiceChosen) {
-      // Свой голос (Voice Design или клон) работает через API на любом тарифе, стандартный — тоже;
-      // голоса из библиотеки на бесплатном тарифе через API недоступны.
-      const v = voices.find((x) => x.category === 'generated' || x.category === 'cloned')
-        || voices.find((x) => x.id === settings.voiceId)
+    const cur = voices.find((x) => x.id === settings.voiceId);
+    if (settings.voiceChosen && cur) {
+      patch.voiceName = cur.name;
+    } else {
+      // Голос не выбран вручную или его нет в этом аккаунте (вставили ключ другого аккаунта):
+      // русский свой (Voice Design/клон) → любой русский → свой → текущий → стандартный.
+      // Голоса из библиотеки на бесплатном тарифе через API недоступны.
+      const own = (x) => x.category === 'generated' || x.category === 'cloned';
+      const v = voices.find((x) => x.ru === 2 && own(x))
+        || voices.find((x) => x.ru === 2)
+        || voices.find((x) => x.ru)
+        || voices.find(own)
+        || cur
         || voices.find((x) => x.category === 'premade')
         || voices[0];
-      if (v) Object.assign(patch, { voiceId: v.id, voiceName: v.name });
-    } else {
-      const cur = voices.find((x) => x.id === settings.voiceId);
-      if (cur) patch.voiceName = cur.name;
+      if (v) Object.assign(patch, { voiceId: v.id, voiceName: v.name, voiceChosen: false });
     }
     saveSettings(patch);
     fillVoices();

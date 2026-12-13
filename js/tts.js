@@ -44,6 +44,13 @@ async function get(path, key) {
   return res.json();
 }
 
+/** Насколько голос русский: 2 — основной язык русский (или русское название), 1 — русский среди подтверждённых, 0 — нет. */
+function isRussian(v) {
+  const ru = (s) => /^(ru|rus|russian)(\b|[-_])/i.test(String(s || ''));
+  if (ru(v.labels?.language) || ru(v.fine_tuning?.language) || /[а-яё]/i.test(v.name || '')) return 2;
+  return v.category !== 'premade' && (v.verified_languages || []).some((l) => ru(l.language)) ? 1 : 0;
+}
+
 export async function listVoices(key) {
   const voices = [];
   let token = '';
@@ -52,7 +59,7 @@ export async function listVoices(key) {
     if (token) q.set('next_page_token', token);
     const j = await get('/v2/voices?' + q, key);
     for (const v of j.voices || []) {
-      voices.push({ id: v.voice_id, name: v.name, preview: v.preview_url || '', labels: v.labels || {}, category: v.category || '' });
+      voices.push({ id: v.voice_id, name: v.name, preview: v.preview_url || '', labels: v.labels || {}, category: v.category || '', ru: isRussian(v) });
     }
     if (!j.has_more || !j.next_page_token) break;
     token = j.next_page_token;
