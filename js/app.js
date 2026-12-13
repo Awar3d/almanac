@@ -793,6 +793,11 @@ async function importFile(file) {
       saveSettings(rest);
       fillSettings();
     }
+    // В файле могут быть готовые вопросы-ответы без аудио — сразу предложим озвучить
+    if (res.added && tracks.some((t) => t.audioStatus === 'none')) {
+      if (settings.elevenKey) await ttsMissing();
+      else toast('Чтобы озвучить: вставьте ключ ElevenLabs и нажмите «Озвучить треки без аудио»', 6000);
+    }
   } catch (e) {
     toast('Не удалось восстановить: ' + e.message, 5000);
   }
