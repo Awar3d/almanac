@@ -34,8 +34,9 @@ const DEFAULTS = {
   useContext: true,
 
   elevenKey: '',
-  voiceId: '',
-  voiceName: '',
+  // Стандартный голос ElevenLabs «Daniel — Steady Broadcaster»: работает через API на бесплатном тарифе
+  voiceId: 'onwK4e9ZLuTAKqWW03F9',
+  voiceName: 'Daniel - Steady Broadcaster',
   ttsModel: 'eleven_multilingual_v2',
   ttsModels: null,   // [{id, name, maxChars}] — загружается из ElevenLabs
   voices: null,      // [{id, name, preview, labels}]

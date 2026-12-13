@@ -688,7 +688,14 @@ async function loadVoices() {
     const [voices, models] = await Promise.all([listVoices(settings.elevenKey), listModels(settings.elevenKey).catch(() => null)]);
     const patch = { voices };
     if (models?.length) patch.ttsModels = models;
-    if (!settings.voiceId && voices[0]) Object.assign(patch, { voiceId: voices[0].id, voiceName: voices[0].name });
+    if (!settings.voiceId) {
+      // стандартные голоса работают через API на любом тарифе, библиотечные — только на платных
+      const v = voices.find((x) => x.category === 'premade') || voices[0];
+      if (v) Object.assign(patch, { voiceId: v.id, voiceName: v.name });
+    } else {
+      const cur = voices.find((x) => x.id === settings.voiceId);
+      if (cur) patch.voiceName = cur.name;
+    }
     saveSettings(patch);
     fillVoices();
     fillTtsModels();
