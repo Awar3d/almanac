@@ -1,7 +1,7 @@
 // Service worker: приложение открывается без сети (альманах слушается офлайн).
 // Стратегия: отдаём из кэша сразу, в фоне обновляем кэш (stale-while-revalidate).
 // При выпуске новой версии поменяйте VERSION — старый кэш удалится.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = 'almanac-' + VERSION;
 const SHELL = [
   './',

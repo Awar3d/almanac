@@ -688,9 +688,13 @@ async function loadVoices() {
     const [voices, models] = await Promise.all([listVoices(settings.elevenKey), listModels(settings.elevenKey).catch(() => null)]);
     const patch = { voices };
     if (models?.length) patch.ttsModels = models;
-    if (!settings.voiceId) {
-      // стандартные голоса работают через API на любом тарифе, библиотечные — только на платных
-      const v = voices.find((x) => x.category === 'premade') || voices[0];
+    if (!settings.voiceChosen) {
+      // Свой голос (Voice Design или клон) работает через API на любом тарифе, стандартный — тоже;
+      // голоса из библиотеки на бесплатном тарифе через API недоступны.
+      const v = voices.find((x) => x.category === 'generated' || x.category === 'cloned')
+        || voices.find((x) => x.id === settings.voiceId)
+        || voices.find((x) => x.category === 'premade')
+        || voices[0];
       if (v) Object.assign(patch, { voiceId: v.id, voiceName: v.name });
     } else {
       const cur = voices.find((x) => x.id === settings.voiceId);
@@ -699,7 +703,7 @@ async function loadVoices() {
     saveSettings(patch);
     fillVoices();
     fillTtsModels();
-    toast(`Голосов: ${voices.length}`);
+    toast(`Голосов: ${voices.length} · выбран «${settings.voiceName}»`, 4000);
   } catch (e) {
     toast(e.message, 4500);
   } finally {
@@ -943,7 +947,7 @@ function bind() {
   $('voice-select').onchange = () => {
     const id = $('voice-select').value;
     const v = (settings.voices || []).find((x) => x.id === id);
-    saveSettings({ voiceId: id, voiceName: v?.name || settings.voiceName });
+    saveSettings({ voiceId: id, voiceName: v?.name || settings.voiceName, voiceChosen: true });
   };
   $('btn-voice-preview').onclick = previewVoice;
   $('tts-model-select').onchange = () => saveSettings({ ttsModel: $('tts-model-select').value });
