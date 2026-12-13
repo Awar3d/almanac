@@ -1,7 +1,7 @@
 // Service worker: приложение открывается без сети (альманах слушается офлайн).
 // Стратегия: отдаём из кэша сразу, в фоне обновляем кэш (stale-while-revalidate).
 // При выпуске новой версии поменяйте VERSION — старый кэш удалится.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const CACHE = 'almanac-' + VERSION;
 const SHELL = [
   './',
@@ -10,6 +10,7 @@ const SHELL = [
   'css/app.css',
   'js/app.js',
   'js/db.js',
+  'js/packs.js',
   'js/settings.js',
   'js/claude.js',
   'js/tts.js',
@@ -45,6 +46,21 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   // Запросы к API (Claude, ElevenLabs) не трогаем.
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  // Наборы вопросов (data/) — сначала из сети, чтобы новые вопросы приходили сразу.
+  if (url.pathname.includes('/data/')) {
+    e.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      try {
+        const res = await fetch(req);
+        if (res.ok) cache.put(req, res.clone());
+        return res;
+      } catch {
+        return (await cache.match(req, { ignoreSearch: true })) || Response.error();
+      }
+    })());
+    return;
+  }
 
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);

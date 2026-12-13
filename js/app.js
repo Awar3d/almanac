@@ -6,6 +6,7 @@ import { Player } from './player.js';
 import { prepareImage } from './image.js';
 import { renderMarkdown, stripMarkdown, esc, trackTitle } from './md.js';
 import { buildBackup, buildMp3Zip, importBackup } from './backup.js';
+import { syncPacks } from './packs.js';
 
 const APP_VERSION = '1.0.0';
 const MAX_IMAGES = 5;
@@ -1011,10 +1012,25 @@ async function init() {
     await player.prepare(saved.id, queue.length ? queue : [saved.id], saved.time || 0);
   }
 
-  if (!settings.claudeKey) {
+  if (!settings.claudeKey && !settings.elevenKey && !tracks.length) {
     showTab('settings');
     toast('Вставьте API-ключи, чтобы начать', 4000);
   }
+
+  // готовые наборы вопросов с сайта (data/packs.json) — добавляются сами
+  syncPacks().then(async (res) => {
+    if (!res.added && !res.updated) return;
+    const hadOwn = tracks.length > 0;
+    tracks = await db.getAllTracks();
+    if (!hadOwn) saveSettings({ sortNewest: false }); // набор — по порядку, с первого вопроса
+    renderChat();
+    renderAlmanac();
+    refreshDataInfo();
+    if (!res.added) return;
+    showTab('almanac');
+    toast(`Добавлено вопросов: ${res.added} — ${res.titles.join(', ')}`, 4500);
+    if (!settings.elevenKey) setTimeout(() => toast('Чтобы озвучить, вставьте ключ ElevenLabs в Настройках', 5000), 4600);
+  }).catch(() => {});
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
