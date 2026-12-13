@@ -8,6 +8,7 @@
   --accent: #4f46e5;
   --accent-2: #7c6cf0;
   --accent-soft: #e8e6fd;
+  --star: #f5a524;
   --on-accent: #ffffff;
   --danger: #d93a3a;
   --user-bubble: #4f46e5;
@@ -189,6 +190,22 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .track.current .q { color: var(--accent); }
 .track .meta { font-size: 13px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .track .more { color: var(--muted); }
+.track .icon-btn { width: 38px; height: 38px; }
+.fav-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.fav-btn { color: var(--muted); }
+.fav-btn.on { color: var(--star); }
+.fav-btn.on svg { fill: currentColor; }
+.btn-ghost.fav-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; }
+.btn-ghost.fav-btn:not(.on) { color: var(--accent); }
+.msg-actions .fav-btn svg { width: 16px; height: 16px; }
+.seg-row { display: flex; gap: 6px; padding: 0 12px 8px; }
+.seg {
+  padding: 6px 14px; border-radius: 999px; background: var(--surface-2); color: var(--text);
+  font-size: 14px; font-weight: 600;
+}
+.seg span { color: var(--muted); font-weight: 500; margin-left: 2px; }
+.seg.on { background: var(--accent); color: var(--on-accent); }
+.seg.on span { color: inherit; opacity: .8; }
 .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
 .eq i { width: 3px; background: var(--on-accent); animation: eq 0.9s ease-in-out infinite; }
 .eq i:nth-child(2) { animation-delay: .2s; }

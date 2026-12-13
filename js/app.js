@@ -90,6 +90,7 @@ const ICON = {
   speak: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>',
   copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
   retry: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
   more: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/></svg>',
 };
 
@@ -113,6 +114,7 @@ async function copyText(text) {
 // ---------------------------------------------------------------- вкладки
 function showTab(name) {
   currentTab = name;
+  if (name !== 'settings' && settings.lastTab !== name) saveSettings({ lastTab: name }); // откроется там же
   for (const s of ['chat', 'almanac', 'settings']) $('screen-' + s).classList.toggle('hidden', s !== name);
   document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   if (name === 'almanac') renderAlmanac();
@@ -159,9 +161,28 @@ function botBubble(t) {
   b.append(el('div', 'md', renderMarkdown(t.answer)));
   const a = el('div', 'msg-actions');
   a.dataset.actions = t.id;
-  a.innerHTML = audioActions(t) + `<button data-act="copy">${ICON.copy}</button>`;
+  a.innerHTML = msgActions(t);
   b.append(a);
   return b;
+}
+
+function msgActions(t) {
+  return audioActions(t) + `<button data-act="copy">${ICON.copy}</button>` + favBtn(t);
+}
+function favBtn(t) {
+  return `<button class="fav-btn${t.fav ? ' on' : ''}" data-act="star" aria-label="${t.fav ? 'Убрать из избранного' : 'В избранное'}">${ICON.star}</button>`;
+}
+
+/** Добавить в избранное / убрать. */
+async function toggleFav(id) {
+  const t = byId(id);
+  if (!t) return;
+  t.fav = !t.fav;
+  await db.updateTrack(id, { fav: t.fav });
+  toast(t.fav ? '★ Добавлено в избранное' : 'Убрано из избранного', 1800);
+  document.querySelectorAll(`[data-actions="${id}"]`).forEach((a) => { a.innerHTML = msgActions(t); });
+  renderAlmanac();
+  if (openTrackId === id) renderTrackSheet();
 }
 
 function renderChat() {
@@ -183,7 +204,7 @@ function refreshActions(id) {
   const t = byId(id);
   if (!t) return;
   document.querySelectorAll(`[data-actions="${id}"]`).forEach((a) => {
-    a.innerHTML = audioActions(t) + `<button data-act="copy">${ICON.copy}</button>`;
+    a.innerHTML = msgActions(t);
   });
 }
 
@@ -497,6 +518,7 @@ player.addEventListener('error', (e) => {
 function almanacList() {
   const q = $('search').value.trim().toLowerCase();
   let list = tracks;
+  if (settings.almanacFilter === 'fav') list = list.filter((t) => t.fav);
   if (q) list = list.filter((t) => (t.question + '\n' + t.answer).toLowerCase().includes(q));
   return settings.sortNewest ? [...list].reverse() : list;
 }
@@ -514,6 +536,7 @@ function trackLi(t, n) {
   return `<li class="track${cur ? ' current' : ''}" data-id="${t.id}">
     <div class="num">${cur ? eqHtml() : n}</div>
     <div class="info"><div class="q">${esc(trackTitle(t))}</div><div class="meta">${esc(meta)}</div></div>
+    <button class="icon-btn fav-btn${t.fav ? ' on' : ''}" data-act="star" aria-label="${t.fav ? 'Убрать из избранного' : 'В избранное'}">${ICON.star}</button>
     <button class="icon-btn more" data-act="more" aria-label="Подробнее">${ICON.more}</button>
   </li>`;
 }
@@ -524,9 +547,15 @@ function renderAlmanac() {
   $('almanac-count').textContent = tracks.length ? String(tracks.length) : '';
   $('btn-sort').textContent = settings.sortNewest ? '↓ Сначала новые' : '↑ Сначала старые';
   $('track-list').innerHTML = list.map((t) => trackLi(t, nums.get(t.id))).join('');
+  const favCount = tracks.filter((t) => t.fav).length;
+  $('cnt-all').textContent = tracks.length || '';
+  $('cnt-fav').textContent = favCount || '';
+  document.querySelectorAll('#almanac-filter .seg').forEach((b) => b.classList.toggle('on', b.dataset.filter === (settings.almanacFilter || 'all')));
   const empty = !list.length;
   $('almanac-empty').classList.toggle('hidden', !empty);
-  $('almanac-empty-text').textContent = tracks.length ? 'Ничего не найдено.' : 'Пока пусто. Задайте первый вопрос в чате.';
+  $('almanac-empty-text').textContent =
+    settings.almanacFilter === 'fav' && !favCount ? 'В избранном пока пусто. Нажмите ☆ у вопроса, чтобы добавить его сюда.'
+    : tracks.length ? 'Ничего не найдено.' : 'Пока пусто. Задайте первый вопрос в чате.';
   $('btn-play-all').disabled = !list.some((t) => t.audioStatus === 'ready');
 }
 
@@ -558,6 +587,8 @@ function renderTrackSheet() {
   const t = byId(openTrackId);
   if (!t) { closeSheets(); return; }
   $('ts-num').textContent = `Трек №${numberOf(t.id)}`;
+  $('ts-fav').innerHTML = ICON.star + (t.fav ? ' В избранном' : ' В избранное');
+  $('ts-fav').classList.toggle('on', !!t.fav);
   const meta = [fmtDate(t.createdAt), t.model, t.voiceName, t.audioStatus === 'ready' ? fmtTime(t.duration) : ''].filter(Boolean).join(' · ');
   const body = $('ts-body');
   const keepScroll = body.scrollTop;
@@ -862,12 +893,21 @@ function bind() {
       case 'toggle': player.toggle(); break;
       case 'tts': enqueueTts(id); break;
       case 'copy': copyText(t.answer); break;
+      case 'star': toggleFav(id); break;
     }
   });
 
   // альманах
   $('search').addEventListener('input', renderAlmanac);
   $('btn-sort').onclick = () => { saveSettings({ sortNewest: !settings.sortNewest }); renderAlmanac(); };
+  $('almanac-filter').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-filter]');
+    if (!b) return;
+    saveSettings({ almanacFilter: b.dataset.filter });
+    renderAlmanac();
+    $('almanac-scroll').scrollTop = 0;
+  });
+  $('ts-fav').onclick = () => openTrackId && toggleFav(openTrackId);
   $('btn-play-all').onclick = () => {
     const first = almanacList().find((t) => t.audioStatus === 'ready');
     if (first) playFromAlmanac(first.id);
@@ -879,6 +919,7 @@ function bind() {
     const t = byId(id);
     if (!t) return;
     if (e.target.closest('[data-act="more"]')) { openTrack(id); return; }
+    if (e.target.closest('[data-act="star"]')) { toggleFav(id); return; }
     if (t.audioStatus === 'ready') {
       if (player.currentId === id) player.toggle();
       else playFromAlmanac(id);
@@ -1009,6 +1050,7 @@ async function init() {
   player.autoNext = settings.autoNext;
   player.setRate(settings.rate || 1);
   renderChat();
+  if (settings.lastTab === 'almanac') showTab('almanac');
   updatePlayerUI();
 
   const saved = player.restoreState();

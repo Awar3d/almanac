@@ -46,6 +46,7 @@ const DEFAULTS = {
   autoPlay: true,
 
   sortNewest: true,
+  almanacFilter: 'all', // 'all' | 'fav'
   autoNext: true,
   rate: 1,
   chatId: '',
