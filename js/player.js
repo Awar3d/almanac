@@ -18,6 +18,9 @@ export class Player extends EventTarget {
     this.track = null;
     this.url = null;
     this.autoNext = true;
+    this.loop = true; // после последнего — снова первый (и один трек повторяется)
+    this.source = null; // откуда очередь: на новом круге берём свежий список
+    this.resolveQueue = null; // (source) => [id]
     this.rate = 1;
     this.describe = (t) => ({ title: trackTitle(t), album: 'Альманах' });
     this._loadToken = 0;
@@ -28,8 +31,6 @@ export class Player extends EventTarget {
 
   get currentId() { return this.track?.id || null; }
   get playing() { return !!this.track && !this.audio.paused; }
-  get hasNext() { return this.index < this.queue.length - 1; }
-  get hasPrev() { return this.index > 0; }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
@@ -67,9 +68,9 @@ export class Player extends EventTarget {
     return true;
   }
 
-  /** Играть трек id; queue — порядок плейлиста (массив id). */
-  async play(id, queue) {
-    if (queue) this.queue = queue.slice();
+  /** Играть трек id; queue — порядок плейлиста (массив id), source — откуда он взят. */
+  async play(id, queue, source = null) {
+    if (queue) { this.queue = queue.slice(); this.source = source; }
     let i = this.queue.indexOf(id);
     if (i < 0) { this.queue = [id]; i = 0; }
     if (this.currentId === id && this.audio.src) {
@@ -82,8 +83,9 @@ export class Player extends EventTarget {
   }
 
   /** Подготовить трек без воспроизведения (восстановление после перезапуска). */
-  async prepare(id, queue, time = 0) {
+  async prepare(id, queue, time = 0, source = null) {
     this.queue = queue.slice();
+    this.source = source;
     const i = this.queue.indexOf(id);
     if (i < 0) return false;
     return this._load(i, { autoplay: false, time });
@@ -93,17 +95,30 @@ export class Player extends EventTarget {
     for (let i = this.index + 1; i < this.queue.length; i++) {
       if (await this._load(i)) return true;
     }
+    if (this.loop) {
+      // новый круг — со свежим списком (например, в избранное добавили вопрос)
+      const fresh = this.source && this.resolveQueue ? this.resolveQueue(this.source) : null;
+      if (fresh?.length) this.queue = fresh.slice();
+      for (let i = 0; i < this.queue.length; i++) {
+        if (await this._load(i)) return true; // в т. ч. тот же трек, если он один
+      }
+    }
     if (auto) this.emit('end');
     return false;
   }
 
   async prev() {
-    if (this.audio.currentTime > 3 || this.index <= 0) {
+    if (this.audio.currentTime > 3) {
       this.audio.currentTime = 0;
       return;
     }
     for (let i = this.index - 1; i >= 0; i--) {
       if (await this._load(i)) return;
+    }
+    if (this.loop) {
+      for (let i = this.queue.length - 1; i > this.index; i--) {
+        if (await this._load(i)) return;
+      }
     }
     this.audio.currentTime = 0;
   }
@@ -165,7 +180,7 @@ export class Player extends EventTarget {
     if (!force && now - this._lastSave < 4000) return;
     this._lastSave = now;
     if (!this.track) return;
-    localStorage.setItem(STATE_KEY, JSON.stringify({ id: this.track.id, queue: this.queue, time: this.audio.currentTime || 0 }));
+    localStorage.setItem(STATE_KEY, JSON.stringify({ id: this.track.id, queue: this.queue, source: this.source, time: this.audio.currentTime || 0 }));
   }
 
   _bindAudio() {

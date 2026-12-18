@@ -48,6 +48,7 @@ const DEFAULTS = {
   sortNewest: true,
   almanacFilter: 'all', // 'all' | 'fav'
   autoNext: true,
+  loop: true, // плеер по кругу
   rate: 1,
   chatId: '',
 };

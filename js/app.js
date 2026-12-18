@@ -436,15 +436,24 @@ function refreshTrackUI(id) {
 }
 
 // ---------------------------------------------------------------- ВОСПРОИЗВЕДЕНИЕ
+// Очередь играет по кругу: после последнего вопроса — снова первый.
+// На каждом новом круге список берётся заново (source), чтобы учесть изменения избранного.
 function playFromChat(id) {
   // очередь — вопросы этого чата по порядку
-  const queue = tracks.filter((t) => t.chatId === byId(id)?.chatId).map((t) => t.id);
-  player.play(id, queue);
+  const source = { kind: 'chat', chatId: byId(id)?.chatId };
+  player.play(id, queueFor(source), source);
 }
 
 function playFromAlmanac(id) {
-  player.play(id, almanacList().map((t) => t.id));
+  const source = almanacView();
+  player.play(id, queueFor(source), source);
 }
+
+function queueFor(s) {
+  if (s.kind === 'chat') return tracks.filter((t) => t.chatId === s.chatId).map((t) => t.id);
+  return listFor(s).map((t) => t.id);
+}
+player.resolveQueue = queueFor;
 
 player.describe = (t) => {
   const n = numberOf(t.id);
@@ -457,7 +466,8 @@ function updatePlayerUI() {
   document.querySelectorAll('#mini-play, #ps-play').forEach((b) => b.classList.toggle('playing', player.playing));
   if (t) {
     const n = numberOf(t.id);
-    $('mini-title').textContent = (n ? n + '. ' : '') + trackTitle(t);
+    const title = trackTitle(t);
+    $('mini-title').textContent = (n && !/^\d+[.)]\s/.test(title) ? n + '. ' : '') + title; // у вопросов из наборов номер уже есть
     $('ps-title').textContent = trackTitle(t);
     $('ps-meta').textContent = [fmtDate(t.createdAt), t.voiceName].filter(Boolean).join(' · ');
     $('ps-position').textContent = player.queue.length > 1 ? `${player.index + 1} из ${player.queue.length}` : '';
@@ -474,7 +484,7 @@ function updatePlayerUI() {
     }
   }
   $('ps-rate').textContent = String(player.rate).replace('.', ',') + '×';
-  $('ps-autonext').textContent = 'Подряд: ' + (player.autoNext ? 'вкл' : 'выкл');
+  $('ps-autonext').textContent = 'По кругу: ' + (player.loop ? 'вкл' : 'выкл');
   updateTime();
 }
 
@@ -515,12 +525,18 @@ player.addEventListener('error', (e) => {
 });
 
 // ---------------------------------------------------------------- АЛЬМАНАХ
-function almanacList() {
-  const q = $('search').value.trim().toLowerCase();
+/** Что сейчас показано в альманахе: раздел, поиск, порядок. */
+function almanacView() {
+  return { kind: 'almanac', filter: settings.almanacFilter || 'all', q: $('search').value.trim().toLowerCase(), newest: !!settings.sortNewest };
+}
+function listFor(v) {
   let list = tracks;
-  if (settings.almanacFilter === 'fav') list = list.filter((t) => t.fav);
-  if (q) list = list.filter((t) => (t.question + '\n' + t.answer).toLowerCase().includes(q));
-  return settings.sortNewest ? [...list].reverse() : list;
+  if (v.filter === 'fav') list = list.filter((t) => t.fav);
+  if (v.q) list = list.filter((t) => (t.question + '\n' + t.answer).toLowerCase().includes(v.q));
+  return v.newest ? [...list].reverse() : list;
+}
+function almanacList() {
+  return listFor(almanacView());
 }
 
 const eqHtml = () => `<span class="eq ${player.playing ? '' : 'paused'}"><i></i><i></i><i></i></span>`;
@@ -961,8 +977,9 @@ function bind() {
     updatePlayerUI();
   };
   $('ps-autonext').onclick = () => {
-    player.autoNext = !player.autoNext;
-    saveSettings({ autoNext: player.autoNext });
+    player.loop = !player.loop;
+    saveSettings({ loop: player.loop });
+    toast(player.loop ? 'По кругу: после последнего — снова первый' : 'Остановится после последнего', 2500);
     updatePlayerUI();
   };
 
@@ -1047,7 +1064,8 @@ async function init() {
   }
   // просим браузер не очищать хранилище (установленному PWA Chrome обычно разрешает)
   if (tracks.length) navigator.storage?.persist?.().catch(() => {});
-  player.autoNext = settings.autoNext;
+  player.autoNext = true; // всегда подряд
+  player.loop = settings.loop !== false;
   player.setRate(settings.rate || 1);
   renderChat();
   if (settings.lastTab === 'almanac') showTab('almanac');
@@ -1056,7 +1074,7 @@ async function init() {
   const saved = player.restoreState();
   if (saved?.id && byId(saved.id)) {
     const queue = (saved.queue || []).filter((id) => byId(id));
-    await player.prepare(saved.id, queue.length ? queue : [saved.id], saved.time || 0);
+    await player.prepare(saved.id, queue.length ? queue : [saved.id], saved.time || 0, saved.source || null);
   }
 
   if (!settings.claudeKey && !settings.elevenKey && !tracks.length) {
@@ -1066,16 +1084,18 @@ async function init() {
 
   // готовые наборы вопросов с сайта (data/packs.json) — добавляются сами
   syncPacks().then(async (res) => {
-    if (!res.added && !res.updated) return;
-    const hadOwn = tracks.length > 0;
+    if (!res.added && !res.updated && !res.removed) return;
+    const hadOwn = tracks.some((t) => !t.pack); // свои вопросы из чата
+    res.removedIds.forEach((id) => player.remove(id));
     tracks = await db.getAllTracks();
     if (!hadOwn) saveSettings({ sortNewest: false }); // набор — по порядку, с первого вопроса
+    if (settings.almanacFilter === 'fav' && !tracks.some((t) => t.fav)) saveSettings({ almanacFilter: 'all' });
     renderChat();
     renderAlmanac();
     refreshDataInfo();
-    if (!res.added) return;
+    if (!res.added) { if (res.removed) toast(`Удалено старых вопросов: ${res.removed}`, 4000); return; }
     showTab('almanac');
-    toast(`Добавлено вопросов: ${res.added} — ${res.titles.join(', ')}`, 4500);
+    toast((res.removed ? `Старые вопросы удалены (${res.removed}). ` : '') + `Добавлено вопросов: ${res.added} — ${res.titles.join(', ')}`, 5000);
     if (!settings.elevenKey) setTimeout(() => toast('Чтобы озвучить, вставьте ключ ElevenLabs в Настройках', 5000), 4600);
   }).catch(() => {});
 

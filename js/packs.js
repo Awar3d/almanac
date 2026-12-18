@@ -1,6 +1,7 @@
 // Готовые наборы вопросов и ответов, лежащие на сайте (data/packs.json).
 // При запуске приложение добавляет в альманах треки из новых наборов — без импорта.
 // Что уже добавлено, запоминается: удалённый вами трек не вернётся.
+// Набор, убранный из packs.json, удаляется из альманаха вместе со своими вопросами.
 
 import * as db from './db.js';
 
@@ -12,12 +13,25 @@ async function getJson(url) {
   return res.json();
 }
 
-/** → { added, updated, titles } */
+/** → { added, updated, removed, removedIds, titles } */
 export async function syncPacks() {
-  const result = { added: 0, updated: 0, titles: [] };
+  const result = { added: 0, updated: 0, removed: 0, removedIds: [], titles: [] };
   let list;
   try { list = await getJson('data/packs.json'); } catch { return result; } // нет сети — в другой раз
+  if (!Array.isArray(list)) return result;
   const state = JSON.parse(localStorage.getItem(KEY) || '{}');
+
+  // наборы, которых больше нет на сайте, — удалить их вопросы
+  const listed = new Set(list.map((p) => p.id));
+  const gone = new Set(Object.keys(state).filter((id) => !listed.has(id)));
+  if (gone.size) {
+    for (const t of await db.getAllTracks()) {
+      if (t.pack && gone.has(t.pack)) { await db.deleteTrack(t.id); result.removedIds.push(t.id); }
+    }
+    for (const id of gone) delete state[id];
+    localStorage.setItem(KEY, JSON.stringify(state));
+    result.removed = result.removedIds.length;
+  }
 
   for (const p of list) {
     const st = state[p.id] || { version: 0, ids: [] };
