@@ -15,7 +15,7 @@ async function getJson(url) {
 
 /** → { added, updated, removed, removedIds, titles } */
 export async function syncPacks() {
-  const result = { added: 0, updated: 0, removed: 0, removedIds: [], titles: [] };
+  const result = { added: 0, updated: 0, removed: 0, removedIds: [], titles: [], packIds: [] };
   let list;
   try { list = await getJson('data/packs.json'); } catch { return result; } // нет сети — в другой раз
   if (!Array.isArray(list)) return result;
@@ -68,7 +68,7 @@ export async function syncPacks() {
     }
     state[p.id] = { version: p.version, ids: [...known] };
     localStorage.setItem(KEY, JSON.stringify(state));
-    if (addedHere) { result.added += addedHere; result.titles.push(pack.title || p.title); }
+    if (addedHere) { result.added += addedHere; result.titles.push(pack.title || p.title); result.packIds.push(p.id); }
   }
   return result;
 }

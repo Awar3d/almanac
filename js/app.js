@@ -26,7 +26,30 @@ const player = new Player();
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const byId = (id) => tracks.find((t) => t.id === id);
-const numberOf = (id) => tracks.findIndex((t) => t.id === id) + 1;
+// Нумерация — своя у каждого набора вопросов (и отдельная у вопросов из чата),
+// чтобы номер совпадал с номером вопроса в билетах.
+function groupNumbers() {
+  const count = new Map(), nums = new Map();
+  for (const t of tracks) {
+    const g = t.pack || '';
+    const n = (count.get(g) || 0) + 1;
+    count.set(g, n);
+    nums.set(t.id, n);
+  }
+  return nums;
+}
+const numberOf = (id) => groupNumbers().get(id) || 0;
+
+/** Наборы вопросов в альманахе: [{ id, title, count }] (вопросы из чата — id ''). */
+function trackGroups() {
+  const m = new Map();
+  for (const t of tracks) {
+    const id = t.pack || '';
+    if (!m.has(id)) m.set(id, { id, title: id ? String(t.model || id).replace(/\s+—.*$/, '') : 'Мои вопросы', count: 0 });
+    m.get(id).count++;
+  }
+  return [...m.values()];
+}
 
 // ---------------------------------------------------------------- утилиты UI
 function el(tag, cls, html) {
@@ -532,6 +555,7 @@ function almanacView() {
 function listFor(v) {
   let list = tracks;
   if (v.filter === 'fav') list = list.filter((t) => t.fav);
+  else if (v.filter.startsWith('pack:')) list = list.filter((t) => (t.pack || '') === v.filter.slice(5));
   if (v.q) list = list.filter((t) => (t.question + '\n' + t.answer).toLowerCase().includes(v.q));
   return v.newest ? [...list].reverse() : list;
 }
@@ -557,16 +581,32 @@ function trackLi(t, n) {
   </li>`;
 }
 
+function renderFilterRow() {
+  const groups = trackGroups();
+  const f = settings.almanacFilter || 'all';
+  if (f.startsWith('pack:') && (groups.length < 2 || !groups.some((g) => 'pack:' + g.id === f))) saveSettings({ almanacFilter: 'all' });
+  const favCount = tracks.filter((t) => t.fav).length;
+  const seg = (filter, label, n) =>
+    `<button class="seg${(settings.almanacFilter || 'all') === filter ? ' on' : ''}" data-filter="${esc(filter)}">${esc(label)} <span>${n || ''}</span></button>`;
+  $('almanac-filter').innerHTML = seg('all', 'Все', tracks.length) + seg('fav', '★ Избранное', favCount)
+    + (groups.length > 1 ? groups.map((g) => seg('pack:' + g.id, g.title, g.count)).join('') : '');
+  // выбранная вкладка должна быть видна, даже если ряд прокручен
+  const row = $('almanac-filter'), on = row.querySelector('.seg.on');
+  if (on) {
+    const r = row.getBoundingClientRect(), b = on.getBoundingClientRect();
+    if (b.right > r.right) row.scrollLeft += b.right - r.right + 12;
+    else if (b.left < r.left) row.scrollLeft -= r.left - b.left + 12;
+  }
+  return favCount;
+}
+
 function renderAlmanac() {
+  const favCount = renderFilterRow();
   const list = almanacList();
-  const nums = new Map(tracks.map((t, i) => [t.id, i + 1]));
+  const nums = groupNumbers();
   $('almanac-count').textContent = tracks.length ? String(tracks.length) : '';
   $('btn-sort').textContent = settings.sortNewest ? '↓ Сначала новые' : '↑ Сначала старые';
   $('track-list').innerHTML = list.map((t) => trackLi(t, nums.get(t.id))).join('');
-  const favCount = tracks.filter((t) => t.fav).length;
-  $('cnt-all').textContent = tracks.length || '';
-  $('cnt-fav').textContent = favCount || '';
-  document.querySelectorAll('#almanac-filter .seg').forEach((b) => b.classList.toggle('on', b.dataset.filter === (settings.almanacFilter || 'all')));
   const empty = !list.length;
   $('almanac-empty').classList.toggle('hidden', !empty);
   $('almanac-empty-text').textContent =
@@ -1090,6 +1130,7 @@ async function init() {
     tracks = await db.getAllTracks();
     if (!hadOwn) saveSettings({ sortNewest: false }); // набор — по порядку, с первого вопроса
     if (settings.almanacFilter === 'fav' && !tracks.some((t) => t.fav)) saveSettings({ almanacFilter: 'all' });
+    if (res.packIds.length && trackGroups().length > 1) saveSettings({ almanacFilter: 'pack:' + res.packIds.at(-1) }); // сразу открыть новый набор
     renderChat();
     renderAlmanac();
     refreshDataInfo();

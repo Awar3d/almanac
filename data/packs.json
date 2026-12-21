@@ -4,5 +4,11 @@
   "title": "Стандарты ИБ — экзамен",
   "version": 1,
   "file": "data/std.json"
+ },
+ {
+  "id": "fs",
+  "title": "Анализ файловых систем — экзамен",
+  "version": 1,
+  "file": "data/fs.json"
  }
 ]

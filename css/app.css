@@ -198,8 +198,10 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .btn-ghost.fav-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; }
 .btn-ghost.fav-btn:not(.on) { color: var(--accent); }
 .msg-actions .fav-btn svg { width: 16px; height: 16px; }
-.seg-row { display: flex; gap: 6px; padding: 0 12px 8px; }
+.seg-row { display: flex; gap: 6px; padding: 0 12px 8px; overflow-x: auto; scrollbar-width: none; }
+.seg-row::-webkit-scrollbar { display: none; }
 .seg {
+  flex: none; white-space: nowrap;
   padding: 6px 14px; border-radius: 999px; background: var(--surface-2); color: var(--text);
   font-size: 14px; font-weight: 600;
 }
