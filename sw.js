@@ -1,7 +1,7 @@
 // Service worker: приложение открывается без сети (альманах слушается офлайн).
 // Стратегия: отдаём из кэша сразу, в фоне обновляем кэш (stale-while-revalidate).
 // При выпуске новой версии поменяйте VERSION — старый кэш удалится.
-const VERSION = 'v10';
+const VERSION = 'v11';
 const CACHE = 'almanac-' + VERSION;
 const SHELL = [
   './',
@@ -46,6 +46,9 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   // Запросы к API (Claude, ElevenLabs) не трогаем.
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  // Готовая озвучка сохраняется в IndexedDB — второй раз в кэше её не держим.
+  if (url.pathname.includes('/data/audio/')) return;
 
   // Наборы вопросов (data/) — сначала из сети, чтобы новые вопросы приходили сразу.
   if (url.pathname.includes('/data/')) {

@@ -111,8 +111,8 @@ export function chunkText(text, max = 2500) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function ttsRequest(key, voiceId, body) {
-  const url = `${BASE}/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=${FORMAT}`;
+async function ttsRequest(key, voiceId, body, format = FORMAT) {
+  const url = `${BASE}/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=${format}`;
   for (let attempt = 0; ; attempt++) {
     let res;
     try {
@@ -135,7 +135,7 @@ async function ttsRequest(key, voiceId, body) {
 /**
  * @returns {Promise<Blob>} MP3 одного трека
  */
-export async function synthesize({ key, voiceId, modelId, text, maxChars, onProgress }) {
+export async function synthesize({ key, voiceId, modelId, text, maxChars, onProgress, format }) {
   if (!key) throw new TtsError('Укажите API-ключ ElevenLabs в настройках.', { fatal: true });
   if (!voiceId) throw new TtsError('Выберите голос в настройках.', { fatal: true });
   if (!text.trim()) throw new TtsError('Нечего озвучивать.');
@@ -150,7 +150,7 @@ export async function synthesize({ key, voiceId, modelId, text, maxChars, onProg
       if (i > 0) body.previous_text = chunks[i - 1].slice(-600);
       if (i < chunks.length - 1) body.next_text = chunks[i + 1].slice(0, 600);
     }
-    const mp3 = await ttsRequest(key, voiceId, body);
+    const mp3 = await ttsRequest(key, voiceId, body, format);
     parts.push(stripId3(mp3));
   }
   onProgress?.(chunks.length, chunks.length);

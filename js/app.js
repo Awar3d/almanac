@@ -6,7 +6,7 @@ import { Player } from './player.js';
 import { prepareImage } from './image.js';
 import { renderMarkdown, stripMarkdown, esc, trackTitle } from './md.js';
 import { buildBackup, buildMp3Zip, importBackup } from './backup.js';
-import { syncPacks } from './packs.js';
+import { syncPacks, fetchPackAudio } from './packs.js';
 
 const APP_VERSION = '1.0.0';
 const MAX_IMAGES = 5;
@@ -380,6 +380,7 @@ function newChat() {
 
 // ---------------------------------------------------------------- ОЗВУЧКА
 function ttsText(t) {
+  if (t.speech) return settings.readQuestion ? t.speech : t.speech.split('\n\n').slice(1).join('\n\n'); // первая часть — вопрос
   let q = stripMarkdown(t.question || '');
   if (q && !/[.!?…:]$/.test(q)) q += '.';
   const a = stripMarkdown(t.answer || '');
@@ -556,7 +557,9 @@ function listFor(v) {
   let list = tracks;
   if (v.filter === 'fav') list = list.filter((t) => t.fav);
   else if (v.filter.startsWith('pack:')) list = list.filter((t) => (t.pack || '') === v.filter.slice(5));
-  if (v.q) list = list.filter((t) => (t.question + '\n' + t.answer).toLowerCase().includes(v.q));
+  const ticket = v.q.match(/^билет\s*№?\s*(\d+)$/); // «билет 7» — только вопросы этого билета
+  if (ticket) list = list.filter((t) => (t.note || '').split(', ').includes('билет ' + ticket[1]));
+  else if (v.q) list = list.filter((t) => (t.question + '\n' + t.answer).toLowerCase().includes(v.q));
   return v.newest ? [...list].reverse() : list;
 }
 function almanacList() {
@@ -572,7 +575,7 @@ function trackLi(t, n) {
   else if (t.audioStatus === 'pending') status = 'озвучивается' + (ttsProgress.get(t.id) ? ' ' + ttsProgress.get(t.id) : '…');
   else if (t.audioStatus === 'error') status = 'ошибка озвучки';
   else status = 'без звука';
-  const meta = [fmtDate(t.createdAt), status, t.imageCount ? '📷' : ''].filter(Boolean).join(' · ');
+  const meta = [t.note || fmtDate(t.createdAt), status, t.imageCount ? '📷' : ''].filter(Boolean).join(' · ');
   return `<li class="track${cur ? ' current' : ''}" data-id="${t.id}">
     <div class="num">${cur ? eqHtml() : n}</div>
     <div class="info"><div class="q">${esc(trackTitle(t))}</div><div class="meta">${esc(meta)}</div></div>
@@ -645,7 +648,7 @@ function renderTrackSheet() {
   $('ts-num').textContent = `Трек №${numberOf(t.id)}`;
   $('ts-fav').innerHTML = ICON.star + (t.fav ? ' В избранном' : ' В избранное');
   $('ts-fav').classList.toggle('on', !!t.fav);
-  const meta = [fmtDate(t.createdAt), t.model, t.voiceName, t.audioStatus === 'ready' ? fmtTime(t.duration) : ''].filter(Boolean).join(' · ');
+  const meta = [t.note || fmtDate(t.createdAt), t.model, t.voiceName, t.audioStatus === 'ready' ? fmtTime(t.duration) : ''].filter(Boolean).join(' · ');
   const body = $('ts-body');
   const keepScroll = body.scrollTop;
   body.innerHTML = `<h2>${esc(t.question || trackTitle(t))}</h2>
@@ -897,11 +900,30 @@ async function importFile(file) {
 }
 
 async function ttsMissing() {
-  const list = tracks.filter((t) => t.audioStatus !== 'ready' && t.audioStatus !== 'pending');
-  if (!list.length) return;
+  // у треков с готовой озвучкой на сайте (audioUrl) символы не тратим — она скачается сама
+  const list = tracks.filter((t) => t.audioStatus !== 'ready' && t.audioStatus !== 'pending' && !t.audioUrl);
+  if (!list.length) { loadPackAudio(); return; }
   const chars = list.reduce((n, t) => n + ttsText(t).length, 0);
   if (!(await confirmAsk(`Озвучить ${list.length} трек(ов)? Примерно ${chars.toLocaleString('ru-RU')} символов ElevenLabs.`, 'Озвучить'))) return;
   list.forEach((t) => enqueueTts(t.id));
+}
+
+/** Скачать готовую озвучку наборов с сайта. */
+let packAudioBusy = false;
+async function loadPackAudio() {
+  if (packAudioBusy) return;
+  const need = tracks.filter((t) => t.audioUrl && t.audioStatus !== 'ready' && t.audioStatus !== 'pending').length;
+  if (!need) return;
+  packAudioBusy = true;
+  toast(`Скачиваю готовую озвучку: ${need}`, 4000);
+  try {
+    const { total, done } = await fetchPackAudio(tracks, setTrack);
+    toast(done === total ? `Озвучка загружена: ${done}` : `Озвучка загружена: ${done} из ${total}. Остальное — при следующем запуске`, 4500);
+    if (currentTab === 'almanac') renderAlmanac();
+    refreshDataInfo();
+  } finally {
+    packAudioBusy = false;
+  }
 }
 
 async function wipe() {
@@ -1137,8 +1159,8 @@ async function init() {
     if (!res.added) { if (res.removed) toast(`Удалено старых вопросов: ${res.removed}`, 4000); return; }
     showTab('almanac');
     toast((res.removed ? `Старые вопросы удалены (${res.removed}). ` : '') + `Добавлено вопросов: ${res.added} — ${res.titles.join(', ')}`, 5000);
-    if (!settings.elevenKey) setTimeout(() => toast('Чтобы озвучить, вставьте ключ ElevenLabs в Настройках', 5000), 4600);
-  }).catch(() => {});
+    if (!settings.elevenKey && tracks.some((t) => t.audioStatus === 'none' && !t.audioUrl)) setTimeout(() => toast('Чтобы озвучить, вставьте ключ ElevenLabs в Настройках', 5000), 4600);
+  }).catch(() => {}).then(loadPackAudio);
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});

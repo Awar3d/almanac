@@ -43,10 +43,18 @@ export async function syncPacks() {
     let addedHere = 0;
     for (const [i, t] of pack.tracks.entries()) {
       const existing = await db.getTrack(t.id);
+      const extra = {
+        note: t.note || '',               // где встречается вопрос: «билет 1, билет 11»
+        speech: t.speech || '',           // текст для голоса (формулы словами)
+        audioUrl: t.audio || '',          // готовая озвучка на сайте
+        audioDuration: t.audioDuration || 0,
+        audioVoice: t.audioVoice || '',
+      };
       if (existing) {
         // текст поправили на сайте, а аудио ещё нет — обновим текст
-        if (existing.audioStatus !== 'ready' && (existing.question !== t.question || existing.answer !== t.answer)) {
-          await db.updateTrack(t.id, { question: t.question, answer: t.answer });
+        const next = existing.audioStatus === 'ready' ? extra : { ...extra, question: t.question, answer: t.answer };
+        if (Object.keys(next).some((k) => (existing[k] || '') !== (next[k] || ''))) {
+          await db.updateTrack(t.id, next);
           result.updated++;
         }
       } else if (!known.has(t.id)) {
@@ -61,6 +69,7 @@ export async function syncPacks() {
           imageCount: 0,
           audioStatus: 'none',
           audioError: '',
+          ...extra,
         });
         addedHere++;
       }
@@ -71,4 +80,31 @@ export async function syncPacks() {
     if (addedHere) { result.added += addedHere; result.titles.push(pack.title || p.title); result.packIds.push(p.id); }
   }
   return result;
+}
+
+/**
+ * Скачать на телефон готовую озвучку наборов (track.audioUrl), чтобы она играла без сети.
+ * Уже озвученные треки не трогаем; прерванная загрузка продолжится при следующем запуске.
+ * onTrack(id, patch) — сохранить состояние трека. → { total, done }
+ */
+export async function fetchPackAudio(list, onTrack) {
+  const jobs = list.filter((t) => t.audioUrl && t.audioStatus !== 'ready' && t.audioStatus !== 'pending');
+  const total = jobs.length;
+  let done = 0;
+  const worker = async () => {
+    for (let t = jobs.shift(); t; t = jobs.shift()) {
+      try {
+        const res = await fetch(t.audioUrl);
+        if (!res.ok) continue;
+        const buf = await res.arrayBuffer();
+        const now = await db.getTrack(t.id);
+        if (!buf.byteLength || !now || now.audioStatus === 'ready' || now.audioStatus === 'pending') continue; // удалили или озвучили сами
+        await db.putAudio(t.id, new Blob([buf], { type: 'audio/mpeg' }));
+        await onTrack(t.id, { audioStatus: 'ready', audioError: '', duration: t.audioDuration, audioSize: buf.byteLength, voiceName: t.audioVoice });
+        done++;
+      } catch { /* нет сети — догрузим в другой раз */ }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return { total, done };
 }

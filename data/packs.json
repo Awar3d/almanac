@@ -4,5 +4,11 @@
   "title": "Анализ файловых систем — экзамен",
   "version": 1,
   "file": "data/fs.json"
+ },
+ {
+  "id": "crypto",
+  "title": "Криптографические протоколы — экзамен",
+  "version": 1,
+  "file": "data/crypto.json"
  }
 ]
