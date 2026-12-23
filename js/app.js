@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import { settings, saveSettings, modelId, systemPrompt, PRESETS } from './settings.js';
 import { askClaude } from './claude.js';
-import { synthesize, listVoices, listModels, BITRATE } from './tts.js';
+import { synthesize, listVoices, listModels, BITRATE, charsLeft } from './tts.js';
 import { Player } from './player.js';
 import { prepareImage } from './image.js';
 import { renderMarkdown, stripMarkdown, esc, trackTitle } from './md.js';
@@ -20,7 +20,10 @@ let streaming = null;            // {controller}
 let currentTab = 'chat';
 let openTrackId = null;
 const ttsQueue = [];
-let ttsBusy = false;
+const TTS_PARALLEL = 2;          // столько вопросов озвучиваем одновременно
+let ttsWorkers = 0;
+let ttsTotal = 0, ttsOk = 0;     // счётчик текущей озвучки
+let ttsError = '';               // последняя ошибка текущей озвучки
 const ttsProgress = new Map();   // id -> «2/5»
 const player = new Player();
 
@@ -401,13 +404,35 @@ function enqueueTts(id, { autoplay = false } = {}) {
     return;
   }
   ttsQueue.push({ id, autoplay });
+  ttsTotal++;
   setTrack(id, { audioStatus: 'pending', audioError: '' });
-  runTts();
+  if (ttsWorkers < TTS_PARALLEL) runTts();
+}
+
+// Пока идёт озвучка, экран не гаснет: иначе телефон приостановит приложение.
+let wakeLock = null;
+async function keepAwake() {
+  if (!ttsWorkers || wakeLock || document.hidden) return;
+  try {
+    const lock = await navigator.wakeLock?.request('screen');
+    if (!lock) return;
+    if (!ttsWorkers) { lock.release(); return; }
+    wakeLock = lock;
+    lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+  } catch { /* не поддерживается или режим экономии заряда */ }
+}
+document.addEventListener('visibilitychange', keepAwake);
+
+/** Снять с очереди всё, что ещё не начали озвучивать. */
+async function stopTts() {
+  const rest = ttsQueue.splice(0);
+  ttsTotal -= rest.length;
+  for (const j of rest) await setTrack(j.id, { audioStatus: 'none' });
 }
 
 async function runTts() {
-  if (ttsBusy) return;
-  ttsBusy = true;
+  ttsWorkers++;
+  keepAwake();
   while (ttsQueue.length) {
     const job = ttsQueue.shift();
     const t = byId(job.id);
@@ -435,18 +460,23 @@ async function runTts() {
         audioSize: blob.size,
         voiceName: settings.voiceName,
       });
+      ttsOk++;
       if (player.currentId === t.id) await player.refresh(t.id);
       else if (job.autoplay && !player.playing) playFromChat(t.id);
     } catch (e) {
       ttsProgress.delete(t.id);
       await setTrack(t.id, { audioStatus: 'error', audioError: e.message });
+      ttsError = e.message;
       toast('Озвучка: ' + e.message, 4500);
-      if (e.fatal) {
-        for (const j of ttsQueue.splice(0)) await setTrack(j.id, { audioStatus: 'none' });
-      }
+      if (e.fatal) await stopTts();
     }
   }
-  ttsBusy = false;
+  if (--ttsWorkers) return;
+  if (ttsOk && (ttsTotal > 1 || ttsOk > 1)) toast(`Озвучено: ${ttsOk}.` + (ttsError ? ' ' + ttsError : ''), ttsError ? 8000 : 5000);
+  ttsTotal = ttsOk = 0;
+  ttsError = '';
+  wakeLock?.release();
+  updateVoiceBar();
   if (currentTab === 'settings') refreshDataInfo();
 }
 
@@ -455,6 +485,7 @@ function refreshTrackUI(id) {
   if (currentTab === 'almanac') {
     const li = document.querySelector(`.track[data-id="${id}"]`);
     if (li && byId(id)) li.outerHTML = trackLi(byId(id), numberOf(id));
+    updateVoiceBar();
   }
   if (openTrackId === id) renderTrackSheet();
 }
@@ -615,7 +646,23 @@ function renderAlmanac() {
   $('almanac-empty-text').textContent =
     settings.almanacFilter === 'fav' && !favCount ? 'В избранном пока пусто. Нажмите ☆ у вопроса, чтобы добавить его сюда.'
     : tracks.length ? 'Ничего не найдено.' : 'Пока пусто. Задайте первый вопрос в чате.';
+  updateVoiceBar(list);
+}
+
+/** Без звука в открытом списке. Готовую озвучку с сайта (audioUrl) не считаем: она скачается сама. */
+const needsVoice = (t) => t.audioStatus !== 'ready' && t.audioStatus !== 'pending' && !t.audioUrl;
+
+/** Кнопка «Озвучить все» / ход озвучки над списком. */
+function updateVoiceBar(list = almanacList()) {
+  const n = list.filter(needsVoice).length;
+  const busy = ttsWorkers > 0;
   $('btn-play-all').disabled = !list.some((t) => t.audioStatus === 'ready');
+  $('voice-bar').classList.toggle('hidden', !busy && !n);
+  $('btn-voice-all').classList.toggle('hidden', busy);
+  $('voice-progress').classList.toggle('hidden', !busy);
+  $('btn-voice-all').textContent = `Озвучить все (${n})`;
+  $('voice-progress-text').textContent = `Озвучено ${ttsOk} из ${ttsTotal}`;
+  $('btn-voice-stop').disabled = !ttsQueue.length;
 }
 
 // ---------------------------------------------------------------- КАРТОЧКА ТРЕКА
@@ -770,8 +817,9 @@ function fillTtsModels() {
   sel.value = settings.ttsModel;
 }
 
-async function loadVoices() {
-  if (!settings.elevenKey) { toast('Сначала вставьте ключ ElevenLabs'); return; }
+/** Загрузить голоса аккаунта и, если голос не выбран вручную, взять русский. → true, если получилось */
+async function loadVoices({ quiet = false } = {}) {
+  if (!settings.elevenKey) { toast('Сначала вставьте ключ ElevenLabs'); return false; }
   const btn = $('btn-load-voices');
   btn.disabled = true;
   btn.textContent = 'Загружаю…';
@@ -799,9 +847,11 @@ async function loadVoices() {
     saveSettings(patch);
     fillVoices();
     fillTtsModels();
-    toast(`Голосов: ${voices.length} · выбран «${settings.voiceName}»`, 4000);
+    if (!quiet) toast(`Голосов: ${voices.length} · выбран «${settings.voiceName}»`, 4000);
+    return true;
   } catch (e) {
     toast(e.message, 4500);
+    return false;
   } finally {
     btn.disabled = false;
     btn.textContent = 'Загрузить голоса и модели';
@@ -899,13 +949,36 @@ async function importFile(file) {
   }
 }
 
-async function ttsMissing() {
-  // у треков с готовой озвучкой на сайте (audioUrl) символы не тратим — она скачается сама
-  const list = tracks.filter((t) => t.audioStatus !== 'ready' && t.audioStatus !== 'pending' && !t.audioUrl);
+let voiceAsking = false;
+/** Озвучить всё, что без звука: в настройках — весь альманах, в альманахе — открытый список. */
+async function ttsMissing(source = tracks) {
+  if (voiceAsking) return;
+  const list = source.filter(needsVoice);
   if (!list.length) { loadPackAudio(); return; }
-  const chars = list.reduce((n, t) => n + ttsText(t).length, 0);
-  if (!(await confirmAsk(`Озвучить ${list.length} трек(ов)? Примерно ${chars.toLocaleString('ru-RU')} символов ElevenLabs.`, 'Озвучить'))) return;
-  list.forEach((t) => enqueueTts(t.id));
+  if (!settings.elevenKey) {
+    showTab('settings');
+    $('s-elevenKey').scrollIntoView({ block: 'center' });
+    $('s-elevenKey').focus();
+    toast('Вставьте ключ ElevenLabs, затем снова нажмите «Озвучить все»', 6000);
+    return;
+  }
+  voiceAsking = true;
+  try {
+    // проверяем голос до траты символов: ключ мог смениться, а по умолчанию стоит английский
+    if (!(await loadVoices({ quiet: true })) && !settings.voiceChosen) return;
+    if (!settings.voiceId) return;
+    const flash = /flash|turbo/.test(settings.ttsModel);
+    const cost = Math.ceil(list.reduce((n, t) => n + ttsText(t).length, 0) * (flash ? 0.5 : 1));
+    const left = await charsLeft(settings.elevenKey);
+    const num = (n) => n.toLocaleString('ru-RU');
+    let text = `Озвучить вопросов: ${list.length}? Нужно примерно ${num(cost)} символов ElevenLabs`;
+    text += left === null ? '.' : `, осталось ${num(left)}.`;
+    if (left !== null && left < cost) text += flash ? ' Хватит только на часть.' : ' Хватит только на часть. Модель Flash в Настройках тратит вдвое меньше.';
+    if (!(await confirmAsk(text + ` Голос: ${settings.voiceName}. Не закрывайте приложение, пока идёт озвучка.`, 'Озвучить'))) return;
+    list.filter((t) => byId(t.id) && needsVoice(t)).forEach((t) => enqueueTts(t.id));
+  } finally {
+    voiceAsking = false;
+  }
 }
 
 /** Скачать готовую озвучку наборов с сайта. */
@@ -986,6 +1059,8 @@ function bind() {
     $('almanac-scroll').scrollTop = 0;
   });
   $('ts-fav').onclick = () => openTrackId && toggleFav(openTrackId);
+  $('btn-voice-all').onclick = () => ttsMissing(listFor({ ...almanacView(), newest: false }));
+  $('btn-voice-stop').onclick = stopTts;
   $('btn-play-all').onclick = () => {
     const first = almanacList().find((t) => t.audioStatus === 'ready');
     if (first) playFromAlmanac(first.id);
@@ -1086,7 +1161,7 @@ function bind() {
   $('btn-export-mp3').onclick = exportMp3;
   $('btn-import').onclick = () => $('file-import').click();
   $('file-import').onchange = (e) => { importFile(e.target.files[0]); e.target.value = ''; };
-  $('btn-tts-missing').onclick = ttsMissing;
+  $('btn-tts-missing').onclick = () => ttsMissing();
   $('btn-wipe').onclick = wipe;
 
   // установка PWA

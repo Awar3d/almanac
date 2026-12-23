@@ -1,7 +1,8 @@
 // Service worker: приложение открывается без сети (альманах слушается офлайн).
-// Стратегия: отдаём из кэша сразу, в фоне обновляем кэш (stale-while-revalidate).
-// При выпуске новой версии поменяйте VERSION — старый кэш удалится.
-const VERSION = 'v11';
+// Стратегия: файлы приложения — только из кэша своей версии, чтобы страница и скрипты
+// не оказались от разных версий. Обновление приходит, когда меняется VERSION: новый кэш
+// скачивается целиком, старый удаляется. Поэтому VERSION меняем при каждом выпуске.
+const VERSION = 'v12';
 const CACHE = 'almanac-' + VERSION;
 const SHELL = [
   './',
@@ -68,15 +69,9 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const cached = await cache.match(req, { ignoreSearch: true });
-    const network = fetch(req).then((res) => {
-      if (res.ok) cache.put(req, res.clone());
-      return res;
-    }).catch(() => null);
-    if (cached) {
-      e.waitUntil(network);
-      return cached;
-    }
-    const res = await network;
+    if (cached) return cached;
+    const res = await fetch(req).catch(() => null);
+    if (res?.ok) cache.put(req, res.clone());
     if (res) return res;
     if (req.mode === 'navigate') return (await cache.match('index.html')) || Response.error();
     return Response.error();

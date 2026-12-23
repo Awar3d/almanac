@@ -200,6 +200,10 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .msg-actions .fav-btn svg { width: 16px; height: 16px; }
 .seg-row { display: flex; gap: 6px; padding: 0 12px 8px; overflow-x: auto; scrollbar-width: none; }
 .seg-row::-webkit-scrollbar { display: none; }
+.voice-bar { padding: 0 12px 8px; }
+.voice-bar .btn-primary { margin: 0; }
+.voice-progress { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
+.voice-progress.hidden { display: none; }
 .seg {
   flex: none; white-space: nowrap;
   padding: 6px 14px; border-radius: 999px; background: var(--surface-2); color: var(--text);

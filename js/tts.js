@@ -156,3 +156,15 @@ export async function synthesize({ key, voiceId, modelId, text, maxChars, onProg
   onProgress?.(chunks.length, chunks.length);
   return new Blob(parts, { type: 'audio/mpeg' });
 }
+
+/** Сколько символов осталось на балансе; null — у ключа нет права это узнать. */
+export async function charsLeft(key) {
+  try {
+    const res = await fetch(BASE + '/v1/user/subscription', { headers: { 'xi-api-key': key } });
+    if (!res.ok) return null;
+    const s = await res.json();
+    return Number.isFinite(s.character_limit) && Number.isFinite(s.character_count) ? Math.max(0, s.character_limit - s.character_count) : null;
+  } catch {
+    return null;
+  }
+}
